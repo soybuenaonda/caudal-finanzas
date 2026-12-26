@@ -57,6 +57,7 @@ export default function CommitmentsPage() {
     purchaseDate: today,
     installmentsCount: '3',
     intervalDays: '14',
+    alreadyPaidCount: '0',
     accountId: accounts[0]?.id || '',
     deductInitial: false,
   });
@@ -65,6 +66,7 @@ export default function CommitmentsPage() {
   const [payInstModal, setPayInstModal] = useState(null); // { purchase, inst }
   const [payInstAccount, setPayInstAccount] = useState(accounts[0]?.id || '');
   const [payInstRateType, setPayInstRateType] = useState('bcv');
+  const [payInstDeduct, setPayInstDeduct] = useState(true);
 
   // Modal nueva tarjeta
   const [cardModalOpen, setCardModalOpen] = useState(false);
@@ -111,6 +113,7 @@ export default function CommitmentsPage() {
       initialPayment: Number(casheaForm.initialPayment) || 0,
       installmentsCount: Number(casheaForm.installmentsCount) || 3,
       intervalDays: Number(casheaForm.intervalDays) || 14,
+      alreadyPaidCount: Number(casheaForm.alreadyPaidCount) || 0,
     });
     setCasheaForm({
       title: '',
@@ -119,6 +122,7 @@ export default function CommitmentsPage() {
       purchaseDate: today,
       installmentsCount: '3',
       intervalDays: '14',
+      alreadyPaidCount: '0',
       accountId: accounts[0]?.id || '',
       deductInitial: false,
     });
@@ -128,6 +132,7 @@ export default function CommitmentsPage() {
   const openPayInstallment = (purchase, inst) => {
     setPayInstAccount(purchase.accountId || accounts[0]?.id || '');
     setPayInstRateType('bcv');
+    setPayInstDeduct(true);
     setPayInstModal({ purchase, inst });
   };
 
@@ -139,6 +144,7 @@ export default function CommitmentsPage() {
       installmentNumber: payInstModal.inst.number,
       accountId: payInstAccount,
       rateType: payInstRateType,
+      deductFromAccount: payInstDeduct,
     });
     setPayInstModal(null);
   };
@@ -677,19 +683,32 @@ export default function CommitmentsPage() {
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-medium text-secondary mb-1">Cuenta predeterminada para pagos</label>
-            <select
-              value={casheaForm.accountId}
-              onChange={(e) => setCasheaForm((p) => ({ ...p, accountId: e.target.value }))}
-              className="w-full input-base rounded-xl px-3 py-2 text-sm"
-            >
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} ({a.currency})
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-medium text-secondary mb-1">Cuotas ya pagadas antes</label>
+              <input
+                type="number"
+                min="0"
+                max={Number(casheaForm.installmentsCount) || 3}
+                value={casheaForm.alreadyPaidCount}
+                onChange={(e) => setCasheaForm((p) => ({ ...p, alreadyPaidCount: e.target.value }))}
+                className="w-full input-base rounded-xl px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-secondary mb-1">Cuenta para pagos</label>
+              <select
+                value={casheaForm.accountId}
+                onChange={(e) => setCasheaForm((p) => ({ ...p, accountId: e.target.value }))}
+                className="w-full input-base rounded-xl px-3 py-2 text-sm"
+              >
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({a.currency})
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <label className="flex items-center gap-2 text-xs text-secondary cursor-pointer">
@@ -738,44 +757,63 @@ export default function CommitmentsPage() {
               </p>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-secondary mb-1">
-                Descontar automáticamente de la cuenta
-              </label>
-              <select
-                value={payInstAccount}
-                onChange={(e) => setPayInstAccount(e.target.value)}
-                className="w-full input-base rounded-xl px-3 py-2 text-sm"
-                required
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} ({formatCurrency(a.balance, a.currency, { privacy })})
-                  </option>
-                ))}
-              </select>
-            </div>
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-elevated/70 border border-subtle cursor-pointer">
+              <input
+                type="checkbox"
+                checked={payInstDeduct}
+                onChange={(e) => setPayInstDeduct(e.target.checked)}
+                className="mt-0.5 rounded accent-emerald-600"
+              />
+              <div>
+                <p className="text-xs font-semibold text-primary">Descontar este pago de una cuenta</p>
+                <p className="text-[11px] text-muted mt-0.5">
+                  Desmárcalo si esta cuota ya la habías pagado antes y tu saldo actual ya refleja ese descuento.
+                </p>
+              </div>
+            </label>
 
-            <div>
-              <label className="block text-xs font-medium text-secondary mb-1">Tasa aplicada</label>
-              <select
-                value={payInstRateType}
-                onChange={(e) => setPayInstRateType(e.target.value)}
-                className="w-full input-base rounded-xl px-3 py-2 text-sm"
-              >
-                {RATE_TYPE_OPTIONS.filter((o) => o.id !== 'custom').map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {payInstDeduct && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-secondary mb-1">
+                    Descontar automáticamente de la cuenta
+                  </label>
+                  <select
+                    value={payInstAccount}
+                    onChange={(e) => setPayInstAccount(e.target.value)}
+                    className="w-full input-base rounded-xl px-3 py-2 text-sm"
+                    required
+                  >
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} ({formatCurrency(a.balance, a.currency, { privacy })})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-secondary mb-1">Tasa aplicada</label>
+                  <select
+                    value={payInstRateType}
+                    onChange={(e) => setPayInstRateType(e.target.value)}
+                    className="w-full input-base rounded-xl px-3 py-2 text-sm"
+                  >
+                    {RATE_TYPE_OPTIONS.filter((o) => o.id !== 'custom').map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
 
             <button
               type="submit"
               className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold"
             >
-              Confirmar y descontar
+              {payInstDeduct ? 'Confirmar y descontar' : 'Solo marcar como pagada'}
             </button>
           </form>
         )}

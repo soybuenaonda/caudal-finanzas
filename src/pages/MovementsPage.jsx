@@ -360,7 +360,14 @@ export default function MovementsPage({ onOpenQuickAdd }) {
                           {tx.type === 'transfer'
                             ? `${acc?.name || 'Origen'} → ${toAcc?.name || 'Destino'}`
                             : `${cat?.name || 'Sin categoría'} · ${acc?.name || 'Cuenta'}`}
-                          {tx.appliedRate ? ` · Tasa Bs ${Number(tx.appliedRate).toFixed(2)}` : ''}
+                          {tx.type === 'transfer' && tx.effectiveRate
+                            ? ` · Tasa ${Number(tx.effectiveRate).toFixed(tx.currency === 'VES' || tx.toCurrency === 'VES' ? 2 : 4)}`
+                            : tx.appliedRate
+                              ? ` · Tasa Bs ${Number(tx.appliedRate).toFixed(2)}`
+                              : ''}
+                          {tx.type === 'transfer' && Math.abs(Number(tx.feeUsd) || 0) >= 0.01
+                            ? ` · ${Number(tx.feeUsd) > 0 ? 'Comisión/Spread' : 'A favor'} ${formatCurrency(Math.abs(tx.feeUsd), 'USD', { privacy })}`
+                            : ''}
                         </p>
                       </div>
                     </div>
@@ -376,13 +383,15 @@ export default function MovementsPage({ onOpenQuickAdd }) {
                                 : 'text-blue-500'
                           }`}
                         >
-                          {tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : ''}
+                          {tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : '-'}
                           {formatCurrency(tx.amount, tx.currency, { privacy })}
                         </p>
                         <p className="text-[11px] text-muted">
-                          {tx.currency === 'VES'
-                            ? formatCurrency(tx.usdAmount, 'USD', { privacy })
-                            : formatCurrency(tx.vesAmount, 'VES', { privacy })}
+                          {tx.type === 'transfer' && tx.toAmount !== undefined
+                            ? `→ +${formatCurrency(tx.toAmount, tx.toCurrency || tx.currency, { privacy })}`
+                            : tx.currency === 'VES'
+                              ? formatCurrency(tx.usdAmount, 'USD', { privacy })
+                              : formatCurrency(tx.vesAmount, 'VES', { privacy })}
                         </p>
                       </div>
                       <button

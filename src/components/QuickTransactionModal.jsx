@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Check } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Check, Info } from 'lucide-react';
 import { useFinance } from '../context/FinanceContext';
 import { computeEquivalents, RATE_TYPE_OPTIONS } from '../utils/rates';
-import { formatCurrency, toISODate } from '../utils/format';
+import { formatCurrency, formatNumber, toISODate } from '../utils/format';
 import { getIconComponent } from '../utils/icons';
 import Modal from './ui/Modal';
 
@@ -17,6 +17,10 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
   const [currency, setCurrency] = useState(accounts[0]?.currency || 'USD');
   const [rateType, setRateType] = useState(settings.defaultRateType || 'bcv');
   const [customRate, setCustomRate] = useState(String(rates.binanceP2P || rates.bcvUsd || ''));
+  // Campos específicos de transferencia con monto exacto recibido (P2P / comisiones / spread)
+  const [receivedAmount, setReceivedAmount] = useState('');
+  const [receivedManuallyEdited, setReceivedManuallyEdited] = useState(false);
+
   const [categoryId, setCategoryId] = useState('');
   const [date, setDate] = useState(toISODate(new Date()));
   const [note, setNote] = useState('');
@@ -31,6 +35,8 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
     if (!open) return;
     setType(initialType);
     setAmount('');
+    setReceivedAmount('');
+    setReceivedManuallyEdited(false);
     setDate(toISODate(new Date()));
     setNote('');
     setTag('');
@@ -53,12 +59,20 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
 
   const handleAccountChange = (newAccId) => {
     setAccountId(newAccId);
+    setReceivedManuallyEdited(false);
     const acc = accounts.find((a) => a.id === newAccId);
     if (acc) {
       setCurrency(acc.currency);
       if (acc.currency === 'USDT') setRateType('binance');
       if (acc.currency === 'EUR') setRateType('eur');
     }
+  };
+
+  const handleToAccountChange = (newToAccId) => {
+    setToAccountId(newToAccId);
+    setReceivedManuallyEdited(false);
+    const toAcc = accounts.find((a) => a.id === newToAccId);
+    if (toAcc?.currency === 'USDT') setRateType('binance');
   };
 
   const preview = useMemo(() => {
@@ -74,23 +88,100 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
 
   const destAccount = accounts.find((a) => a.id === toAccountId);
 
-  const transferDestPreview = useMemo(() => {
-    if (type !== 'transfer' || !destAccount) return null;
+  // Cálculo automático sugerido para la cuenta destino
+  const autoDestValue = useMemo(() => {
+    if (type !== 'transfer' || !destAccount) return 0;
     const val = Number(amount) || 0;
-    if (currency === destAccount.currency) return { val, curr: destAccount.currency };
+    if (val <= 0) return 0;
+    if (currency === destAccount.currency) return val;
     if ((currency === 'USD' || currency === 'USDT') && destAccount.currency === 'VES') {
-      return { val: val * preview.appliedRate, curr: 'VES' };
+      return val * preview.appliedRate;
     }
     if (currency === 'VES' && (destAccount.currency === 'USD' || destAccount.currency === 'USDT')) {
-      return { val: preview.appliedRate > 0 ? val / preview.appliedRate : 0, curr: destAccount.currency };
+      return preview.appliedRate > 0 ? val / preview.appliedRate : 0;
     }
-    return { val: preview.usdAmount, curr: destAccount.currency };
+    if (currency === 'EUR' && destAccount.currency === 'VES') {
+      return val * preview.appliedRate;
+    }
+    if (currency === 'VES' && destAccount.currency === 'EUR') {
+      return preview.appliedRate > 0 ? val / preview.appliedRate : 0;
+    }
+    return preview.usdAmount;
   }, [type, destAccount, amount, currency, preview]);
+
+  // Sincronizar monto recibido automáticamente mientras el usuario no lo edite a mano
+  useEffect(() => {
+    if (type !== 'transfer' || receivedManuallyEdited) return;
+    if (autoDestValue > 0) {
+      setReceivedAmount(autoDestValue.toFixed(2));
+    } else {
+      setReceivedAmount('');
+    }
+  }, [type, autoDestValue, receivedManuallyEdited]);
+
+  // Métricas reales de la transferencia (tasa efectiva P2P y comisión / spread)
+  const transferAnalysis = useMemo(() => {
+    if (type !== 'transfer' || !destAccount) return null;
+    const sent = Number(amount) || 0;
+    const rec = Number(receivedAmount) || 0;
+    if (sent <= 0 || rec <= 0) return null;
+
+    const toCurr = destAccount.currency;
+    const isUsdPair =
+      (currency === 'USD' || currency === 'USDT') && (toCurr === 'USD' || toCurr === 'USDT');
+    const isVesConversion = currency === 'VES' || toCurr === 'VES';
+
+    let effectiveRate = null;
+    let rateLabel = '';
+    let feeUsd = 0;
+    let feePct = 0;
+
+    if (isUsdPair) {
+      // Ej. Zinli $265 -> Binance 258.20 USDT => 1 USDT = $1.0263, spread/comisión = $6.80
+      effectiveRate = Number((sent / rec).toFixed(4));
+      rateLabel = `1 ${toCurr} = ${formatNumber(effectiveRate, 4)} ${currency}`;
+      feeUsd = Number((sent - rec).toFixed(2));
+      feePct = sent > 0 ? Number((((sent - rec) / sent) * 100).toFixed(2)) : 0;
+    } else if (isVesConversion) {
+      const vesSide = currency === 'VES' ? sent : rec;
+      const fxSide = currency === 'VES' ? rec : sent;
+      const fxCurr = currency === 'VES' ? toCurr : currency;
+      effectiveRate = fxSide > 0 ? Number((vesSide / fxSide).toFixed(2)) : 0;
+      rateLabel = `Bs ${formatNumber(effectiveRate, 2)} / ${fxCurr}`;
+
+      // Diferencia frente al monto esperado según la tasa seleccionada
+      if (autoDestValue > 0) {
+        const diffDest = autoDestValue - rec;
+        if (toCurr === 'VES') {
+          feeUsd = preview.appliedRate > 0 ? Number((diffDest / preview.appliedRate).toFixed(2)) : 0;
+        } else {
+          feeUsd = Number(diffDest.toFixed(2));
+        }
+        feePct = autoDestValue > 0 ? Number(((diffDest / autoDestValue) * 100).toFixed(2)) : 0;
+      }
+    } else {
+      effectiveRate = Number((sent / rec).toFixed(4));
+      rateLabel = `1 ${toCurr} = ${formatNumber(effectiveRate, 4)} ${currency}`;
+    }
+
+    return {
+      sent,
+      rec,
+      toCurr,
+      effectiveRate,
+      rateLabel,
+      feeUsd,
+      feePct,
+      isUsdPair,
+    };
+  }, [type, destAccount, amount, receivedAmount, currency, autoDestValue, preview.appliedRate]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!Number(amount) || Number(amount) <= 0 || !accountId) return;
     if (type === 'transfer' && (!toAccountId || toAccountId === accountId)) return;
+    const finalToAmount = type === 'transfer' ? Number(receivedAmount) || autoDestValue : undefined;
+    if (type === 'transfer' && (!finalToAmount || finalToAmount <= 0)) return;
 
     addTransaction({
       type,
@@ -100,7 +191,9 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
       customRate: rateType === 'custom' ? Number(customRate) : null,
       accountId,
       toAccountId: type === 'transfer' ? toAccountId : null,
-      toAmount: transferDestPreview ? Number(transferDestPreview.val.toFixed(2)) : undefined,
+      toAmount: finalToAmount ? Number(finalToAmount.toFixed(2)) : undefined,
+      feeUsd: transferAnalysis && Math.abs(transferAnalysis.feeUsd) >= 0.01 ? transferAnalysis.feeUsd : 0,
+      effectiveRate: transferAnalysis?.effectiveRate || undefined,
       categoryId: type === 'transfer' ? null : categoryId,
       date,
       note,
@@ -114,7 +207,7 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
       open={open}
       onClose={onClose}
       title="Registro rápido"
-      subtitle="Anota un movimiento en segundos con conversión automática USD / Bs"
+      subtitle="Anota gastos, ingresos o transferencias P2P con tasa y comisión real"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Selector de tipo */}
@@ -130,7 +223,10 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setType(tab.id)}
+                onClick={() => {
+                  setType(tab.id);
+                  setReceivedManuallyEdited(false);
+                }}
                 className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold border transition-all ${
                   active ? tab.activeClass : 'border-transparent text-secondary hover:text-primary'
                 }`}
@@ -142,118 +238,217 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
           })}
         </div>
 
-        {/* Monto y Moneda */}
-        <div className="grid grid-cols-12 gap-2.5">
-          <div className="col-span-8">
-            <label className="block text-xs font-medium text-secondary mb-1">Monto</label>
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              required
-              autoFocus
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="0.00"
-              className="w-full input-base rounded-xl px-3.5 py-2.5 text-xl font-semibold tabular-nums"
-            />
-          </div>
-          <div className="col-span-4">
-            <label className="block text-xs font-medium text-secondary mb-1">Moneda</label>
-            <select
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="w-full input-base rounded-xl px-2.5 py-2.5 text-sm font-semibold h-[48px]"
-            >
-              <option value="USD">USD</option>
-              <option value="VES">VES (Bs)</option>
-              <option value="USDT">USDT</option>
-              <option value="EUR">EUR</option>
-            </select>
-          </div>
-        </div>
+        {/* Cuentas primero cuando es transferencia para máxima claridad origen -> destino */}
+        {type === 'transfer' ? (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-secondary mb-1">Cuenta origen (sale)</label>
+                <select
+                  value={accountId}
+                  onChange={(e) => handleAccountChange(e.target.value)}
+                  className="w-full input-base rounded-xl px-3 py-2 text-sm"
+                  required
+                >
+                  {accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.currency})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-secondary mb-1">Cuenta destino (entra)</label>
+                <select
+                  value={toAccountId}
+                  onChange={(e) => handleToAccountChange(e.target.value)}
+                  className="w-full input-base rounded-xl px-3 py-2 text-sm"
+                  required
+                >
+                  {accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id} disabled={acc.id === accountId}>
+                      {acc.name} ({acc.currency})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
-        {/* Vista previa de equivalencia USD / VES */}
-        {Number(amount) > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-elevated border border-subtle text-xs">
-            <span className="text-secondary">
-              Equivalente:{' '}
-              <strong className="text-primary tabular-nums">{formatCurrency(preview.usdAmount, 'USD')}</strong>
-              {' · '}
-              <strong className="text-primary tabular-nums">{formatCurrency(preview.vesAmount, 'VES')}</strong>
-            </span>
-            <span className="text-muted tabular-nums">Tasa: Bs {preview.appliedRate.toFixed(2)}</span>
-          </div>
+            {/* Monto que sale vs Monto exacto que recibes (editable para comisiones/P2P) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-secondary mb-1">
+                  Monto que sale ({currency})
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  autoFocus
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder="Ej. 265.00"
+                  className="w-full input-base rounded-xl px-3.5 py-2.5 text-lg font-semibold tabular-nums"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-medium text-secondary">
+                    Monto exacto recibido ({destAccount?.currency || 'USD'})
+                  </label>
+                  {receivedManuallyEdited && (
+                    <button
+                      type="button"
+                      onClick={() => setReceivedManuallyEdited(false)}
+                      className="text-[10px] text-emerald-500 hover:underline"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={receivedAmount}
+                  onChange={(e) => {
+                    setReceivedAmount(e.target.value);
+                    setReceivedManuallyEdited(true);
+                  }}
+                  placeholder="Ej. 258.20"
+                  className="w-full input-base rounded-xl px-3.5 py-2.5 text-lg font-semibold tabular-nums"
+                />
+              </div>
+            </div>
+
+            {/* Resumen automático de tasa real P2P y comisión / spread */}
+            {transferAnalysis && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-blue-500/8 border border-blue-500/20 text-xs space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-secondary flex items-center gap-1.5">
+                    <Info className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                    Tasa efectiva:
+                  </span>
+                  <strong className="text-primary tabular-nums">{transferAnalysis.rateLabel}</strong>
+                </div>
+
+                {Math.abs(transferAnalysis.feeUsd) >= 0.01 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-secondary">
+                      {transferAnalysis.feeUsd > 0 ? 'Comisión / Spread P2P:' : 'Diferencia a favor:'}
+                    </span>
+                    <strong
+                      className={`tabular-nums ${
+                        transferAnalysis.feeUsd > 0 ? 'text-amber-500' : 'text-emerald-500'
+                      }`}
+                    >
+                      {transferAnalysis.feeUsd > 0 ? '-' : '+'}
+                      {formatCurrency(Math.abs(transferAnalysis.feeUsd), 'USD')} (
+                      {Math.abs(transferAnalysis.feePct)}%)
+                    </strong>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-muted">
+                    Sin comisión ni diferencia. Puedes editar el monto recibido si hubo comisión o tasa P2P distinta.
+                  </p>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {/* Monto y Moneda para Ingreso / Gasto */}
+            <div className="grid grid-cols-12 gap-2.5">
+              <div className="col-span-8">
+                <label className="block text-xs font-medium text-secondary mb-1">Monto</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  autoFocus
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full input-base rounded-xl px-3.5 py-2.5 text-xl font-semibold tabular-nums"
+                />
+              </div>
+              <div className="col-span-4">
+                <label className="block text-xs font-medium text-secondary mb-1">Moneda</label>
+                <select
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value)}
+                  className="w-full input-base rounded-xl px-2.5 py-2.5 text-sm font-semibold h-[48px]"
+                >
+                  <option value="USD">USD</option>
+                  <option value="VES">VES (Bs)</option>
+                  <option value="USDT">USDT</option>
+                  <option value="EUR">EUR</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Vista previa de equivalencia USD / VES */}
+            {Number(amount) > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-elevated border border-subtle text-xs">
+                <span className="text-secondary">
+                  Equivalente:{' '}
+                  <strong className="text-primary tabular-nums">{formatCurrency(preview.usdAmount, 'USD')}</strong>
+                  {' · '}
+                  <strong className="text-primary tabular-nums">{formatCurrency(preview.vesAmount, 'VES')}</strong>
+                </span>
+                <span className="text-muted tabular-nums">Tasa: Bs {preview.appliedRate.toFixed(2)}</span>
+              </div>
+            )}
+
+            {/* Cuenta y Fecha */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-medium text-secondary mb-1">
+                  {type === 'income' ? 'Cuenta destino' : 'Cuenta origen'}
+                </label>
+                <select
+                  value={accountId}
+                  onChange={(e) => handleAccountChange(e.target.value)}
+                  className="w-full input-base rounded-xl px-3 py-2 text-sm"
+                  required
+                >
+                  {accounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.currency})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-secondary mb-1">Fecha</label>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full input-base rounded-xl px-3 py-2 text-sm tabular-nums"
+                  required
+                />
+              </div>
+            </div>
+          </>
         )}
 
-        {/* Cuentas */}
-        <div className={`grid gap-2.5 ${type === 'transfer' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'}`}>
-          <div>
-            <label className="block text-xs font-medium text-secondary mb-1">
-              {type === 'income' ? 'Cuenta destino' : 'Cuenta origen'}
-            </label>
-            <select
-              value={accountId}
-              onChange={(e) => handleAccountChange(e.target.value)}
-              className="w-full input-base rounded-xl px-3 py-2 text-sm"
-              required
-            >
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name} ({acc.currency})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {type === 'transfer' ? (
-            <div>
-              <label className="block text-xs font-medium text-secondary mb-1">Cuenta destino</label>
-              <select
-                value={toAccountId}
-                onChange={(e) => setToAccountId(e.target.value)}
-                className="w-full input-base rounded-xl px-3 py-2 text-sm"
-                required
-              >
-                {accounts.map((acc) => (
-                  <option key={acc.id} value={acc.id} disabled={acc.id === accountId}>
-                    {acc.name} ({acc.currency})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-medium text-secondary mb-1">Fecha</label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full input-base rounded-xl px-3 py-2 text-sm tabular-nums"
-                required
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Nota informativa de transferencia */}
-        {type === 'transfer' && transferDestPreview && Number(amount) > 0 && (
-          <div className="px-3.5 py-2 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-500">
-            Se acreditarán{' '}
-            <strong className="tabular-nums">
-              {formatCurrency(transferDestPreview.val, transferDestPreview.curr)}
-            </strong>{' '}
-            en {destAccount?.name}. No se contará como gasto ni ingreso.
-          </div>
-        )}
-
-        {/* Tasa aplicada */}
+        {/* Tasa aplicada / Fecha en transferencia */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label className="block text-xs font-medium text-secondary mb-1">Tasa de cambio aplicada</label>
+            <label className="block text-xs font-medium text-secondary mb-1">
+              {type === 'transfer' ? 'Tasa de referencia' : 'Tasa de cambio aplicada'}
+            </label>
             <select
               value={rateType}
-              onChange={(e) => setRateType(e.target.value)}
+              onChange={(e) => {
+                setRateType(e.target.value);
+                setReceivedManuallyEdited(false);
+              }}
               className="w-full input-base rounded-xl px-3 py-2 text-sm"
             >
               {RATE_TYPE_OPTIONS.map((opt) => (
@@ -272,7 +467,10 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
                 step="0.01"
                 min="0.01"
                 value={customRate}
-                onChange={(e) => setCustomRate(e.target.value)}
+                onChange={(e) => {
+                  setCustomRate(e.target.value);
+                  setReceivedManuallyEdited(false);
+                }}
                 className="w-full input-base rounded-xl px-3 py-2 text-sm tabular-nums"
                 required
               />
@@ -339,7 +537,7 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
             onChange={(e) => setNote(e.target.value)}
             placeholder={
               type === 'transfer'
-                ? 'Ej. Cambio Binance P2P a Banco Bs'
+                ? 'Ej. Compra USDT en Binance P2P desde Zinli'
                 : 'Ej. Compra de mercado, pago de internet...'
             }
             className="w-full input-base rounded-xl px-3 py-2 text-sm"

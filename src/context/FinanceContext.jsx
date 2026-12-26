@@ -349,8 +349,13 @@ export function FinanceProvider({ children }) {
           currency: txInput.currency || fromAcc?.currency || 'USD',
           toAmount: txInput.type === 'transfer' ? toAmount : undefined,
           toCurrency: txInput.type === 'transfer' ? toCurrency : undefined,
+          feeUsd: txInput.type === 'transfer' ? Number(txInput.feeUsd) || 0 : undefined,
+          effectiveRate: txInput.type === 'transfer' && txInput.effectiveRate ? Number(txInput.effectiveRate) : undefined,
           rateType,
-          appliedRate: eq.appliedRate,
+          appliedRate:
+            txInput.type === 'transfer' && txInput.effectiveRate && (txInput.currency === 'VES' || toCurrency === 'VES')
+              ? Number(txInput.effectiveRate)
+              : eq.appliedRate,
           usdAmount: eq.usdAmount,
           vesAmount: eq.vesAmount,
           accountId: txInput.accountId,
@@ -460,11 +465,22 @@ export function FinanceProvider({ children }) {
   // ACCIONES DE COMPROMISOS: CASHEA Y TARJETAS DE CRÉDITO
   // =========================================================
   const addCasheaPurchase = useCallback(
-    ({ title, totalAmount, initialPayment, purchaseDate, installmentsCount = 3, intervalDays = 14, accountId, deductInitial = false }) => {
+    ({
+      title,
+      totalAmount,
+      initialPayment,
+      purchaseDate,
+      installmentsCount = 3,
+      intervalDays = 14,
+      alreadyPaidCount = 0,
+      accountId,
+      deductInitial = false,
+    }) => {
       const total = Number(totalAmount) || 0;
       const initial = Math.min(total, Number(initialPayment) || 0);
       const count = Math.max(1, Math.min(12, Number(installmentsCount) || 3));
       const interval = Math.max(7, Number(intervalDays) || 14);
+      const prePaid = Math.max(0, Math.min(count, Number(alreadyPaidCount) || 0));
       const financed = Math.max(0, total - initial);
       const baseInstallment = Math.round((financed / count) * 100) / 100;
 
@@ -473,12 +489,14 @@ export function FinanceProvider({ children }) {
         const amount = isLast
           ? Math.max(0, Math.round((financed - baseInstallment * (count - 1)) * 100) / 100)
           : baseInstallment;
+        const dueDate = addDays(purchaseDate || toISODate(new Date()), interval * (idx + 1));
+        const isPrePaid = idx < prePaid;
         return {
           number: idx + 1,
           amount,
-          dueDate: addDays(purchaseDate || toISODate(new Date()), interval * (idx + 1)),
-          status: 'pending',
-          paidAt: null,
+          dueDate,
+          status: isPrePaid ? 'paid' : 'pending',
+          paidAt: isPrePaid ? dueDate : null,
           paidAccountId: null,
         };
       });
@@ -521,17 +539,17 @@ export function FinanceProvider({ children }) {
   );
 
   const payCasheaInstallment = useCallback(
-    ({ purchaseId, installmentNumber, accountId, rateType = 'bcv' }) => {
+    ({ purchaseId, installmentNumber, accountId, rateType = 'bcv', deductFromAccount = true }) => {
       const purchase = state.casheaPurchases.find((p) => p.id === purchaseId);
       const inst = purchase?.installments.find((i) => i.number === installmentNumber);
       if (!purchase || !inst || inst.status === 'paid') return;
 
-      const acc = state.accounts.find((a) => a.id === accountId);
+      const acc = deductFromAccount ? state.accounts.find((a) => a.id === accountId) : null;
       const eq = computeEquivalents(inst.amount, 'USD', rateType, state.rates);
       const today = toISODate(new Date());
 
-      // Registrar el movimiento de gasto y descontar de la cuenta seleccionada
-      if (acc) {
+      // Solo descontar de la cuenta y crear gasto si el usuario marcó la opción
+      if (deductFromAccount && acc) {
         addTransaction({
           type: 'expense',
           amount: acc.currency === 'VES' ? eq.vesAmount : inst.amount,
@@ -553,14 +571,23 @@ export function FinanceProvider({ children }) {
             ...p,
             installments: p.installments.map((i) =>
               i.number === installmentNumber
-                ? { ...i, status: 'paid', paidAt: today, paidAccountId: accountId || null }
+                ? {
+                    ...i,
+                    status: 'paid',
+                    paidAt: today,
+                    paidAccountId: deductFromAccount ? accountId || null : null,
+                  }
                 : i
             ),
           };
         }),
       }));
 
-      showToast(`Cuota #${inst.number} de "${purchase.title}" marcada como pagada.`);
+      showToast(
+        deductFromAccount
+          ? `Cuota #${inst.number} de "${purchase.title}" pagada y descontada.`
+          : `Cuota #${inst.number} marcada como pagada (sin descontar saldo).`
+      );
     },
     [state.casheaPurchases, state.accounts, state.rates, addTransaction, showToast]
   );

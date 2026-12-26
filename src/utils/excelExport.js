@@ -94,7 +94,10 @@ export function exportWorkbookToExcel({
       'Cuenta Destino',
       'Monto Original',
       'Moneda',
-      'Tasa Aplicada (Bs)',
+      'Monto Recibido (Transf.)',
+      'Moneda Destino',
+      'Comisión / Spread (USD)',
+      'Tasa Aplicada',
       'Tipo Tasa',
       'Equivalente USD',
       'Equivalente Bs',
@@ -116,7 +119,10 @@ export function exportWorkbookToExcel({
         toAcc,
         Number(tx.amount) || 0,
         tx.currency,
-        Number(tx.appliedRate) || 0,
+        tx.type === 'transfer' ? Number(tx.toAmount) || 0 : '',
+        tx.type === 'transfer' ? tx.toCurrency || '' : '',
+        tx.type === 'transfer' ? Number(tx.feeUsd) || 0 : '',
+        Number(tx.effectiveRate || tx.appliedRate) || 0,
         tx.rateType || 'bcv',
         Number(tx.usdAmount) || 0,
         Number(tx.vesAmount) || 0,
@@ -127,7 +133,7 @@ export function exportWorkbookToExcel({
   ];
 
   const wsMov = XLSX.utils.aoa_to_sheet(movRows);
-  applyColumnWidths(wsMov, [13, 14, 18, 20, 20, 15, 9, 16, 12, 16, 18, 30, 14]);
+  applyColumnWidths(wsMov, [13, 14, 18, 20, 20, 15, 9, 20, 14, 20, 15, 12, 16, 18, 30, 14]);
   XLSX.utils.book_append_sheet(wb, wsMov, 'Movimientos');
 
   // =========================================================
