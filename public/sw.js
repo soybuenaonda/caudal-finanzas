@@ -1,5 +1,5 @@
 // Service Worker de Caudal — Caché offline-first compatible con subrutas (GitHub Pages / Vercel)
-const CACHE_NAME = 'caudal-pwa-v3';
+const CACHE_NAME = 'caudal-pwa-v4';
 const APP_SHELL = [
   './',
   './index.html',

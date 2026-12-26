@@ -137,7 +137,7 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
     let feePct = 0;
 
     if (isUsdPair) {
-      // Ej. Zinli $265 -> Binance 258.20 USDT => 1 USDT = $1.0263, spread/comisión = $6.80
+      // Cálculo de tasa efectiva y spread/comisión entre monedas USD/USDT
       effectiveRate = Number((sent / rec).toFixed(4));
       rateLabel = `1 ${toCurr} = ${formatNumber(effectiveRate, 4)} ${currency}`;
       feeUsd = Number((sent - rec).toFixed(2));
@@ -288,7 +288,7 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
                   autoFocus
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  placeholder="Ej. 265.00"
+                  placeholder="0.00"
                   className="w-full input-base rounded-xl px-3.5 py-2.5 text-lg font-semibold tabular-nums"
                 />
               </div>
@@ -317,7 +317,7 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
                     setReceivedAmount(e.target.value);
                     setReceivedManuallyEdited(true);
                   }}
-                  placeholder="Ej. 258.20"
+                  placeholder="0.00"
                   className="w-full input-base rounded-xl px-3.5 py-2.5 text-lg font-semibold tabular-nums"
                 />
               </div>
@@ -537,7 +537,7 @@ export default function QuickTransactionModal({ open, onClose, initialType = 'ex
             onChange={(e) => setNote(e.target.value)}
             placeholder={
               type === 'transfer'
-                ? 'Ej. Compra USDT en Binance P2P desde Zinli'
+                ? 'Ej. Transferencia o cambio entre cuentas'
                 : 'Ej. Compra de mercado, pago de internet...'
             }
             className="w-full input-base rounded-xl px-3 py-2 text-sm"
